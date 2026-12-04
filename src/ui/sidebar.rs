@@ -192,7 +192,9 @@ impl PlayerView {
                         colors.muted
                     }))
                     .when(selected == index, |view| view.bg(rgb(colors.selected)))
-                    .hover(move |view| view.bg(rgb(colors.hover)))
+                    .when(self.row_hover_enabled() && selected != index, |view| {
+                        view.hover(move |view| view.bg(rgb(colors.hover)))
+                    })
                     .child(self.sidebar_icon_slot(
                         glyph,
                         if hints {
@@ -259,7 +261,9 @@ impl PlayerView {
                     .text_color(rgb(colors.muted))
                     .cursor_pointer()
                     .when(self.show_help, |view| view.bg(rgb(colors.selected)))
-                    .hover(move |view| view.bg(rgb(colors.hover)))
+                    .when(self.row_hover_enabled() && !self.show_help, |view| {
+                        view.hover(move |view| view.bg(rgb(colors.hover)))
+                    })
                     .child(
                         self.sidebar_icon_slot(
                             "keyboard-help",
@@ -295,7 +299,9 @@ impl PlayerView {
                     .gap_2()
                     .text_color(rgb(colors.muted))
                     .cursor_pointer()
-                    .hover(move |view| view.bg(rgb(colors.hover)))
+                    .when(self.row_hover_enabled(), |view| {
+                        view.hover(move |view| view.bg(rgb(colors.hover)))
+                    })
                     .child(self.sidebar_icon_slot("disconnect", icon("logout", colors.muted)))
                     .when(!compact, |view| {
                         view.child(div().text_size(px(TEXT_SECONDARY)).child(disconnect_label))

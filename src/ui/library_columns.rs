@@ -1,4 +1,4 @@
-use super::columns::{Column, column_header, column_layout, column_message};
+use super::columns::{Column, column_header, column_layout, column_message, style_column_row};
 use super::*;
 use crate::{
     browser::{PageId, PageState},
@@ -332,95 +332,94 @@ impl PlayerView {
             Page::Albums | Page::Artist(_) => ALBUM_ROW_HEIGHT,
             _ => SONG_ROW_HEIGHT,
         };
-        let selected = state.cursor == row;
+        let selected = column != Column::Preview && state.cursor == row;
         let page_id = state.page.id();
-        track_row(colors, row, row_height)
-            .gap_2()
-            .hover(move |style| style.bg(rgb(colors.panel)))
-            .when(selected, |view| view.bg(rgb(colors.selected)))
-            .when(column == Column::Current && self.cursor_on(row), |view| {
-                view.border_1().border_color(rgb(colors.keyboard_focus))
+        style_column_row(
+            track_row(colors, row, row_height).gap_2(),
+            colors,
+            column,
+            selected,
+            column == Column::Current && self.cursor_on(row),
+            self.row_hover_enabled(),
+        )
+        .child(if let LibraryRow::Album(album) = &content {
+            artwork(
+                colors,
+                self.connection.read(cx).client(),
+                album.cover_art.as_deref(),
+                if column == Column::Parent { 28. } else { 36. },
+            )
+        } else {
+            icon_sized(
+                if active {
+                    if self.transport.state().is_playing() {
+                        "play"
+                    } else {
+                        "pause"
+                    }
+                } else {
+                    content.glyph()
+                },
+                if active { colors.accent } else { colors.muted },
+                18.,
+            )
+            .into_any_element()
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .truncate()
+                        .when(active, |view| view.text_color(rgb(colors.accent)))
+                        .child(content.title().to_owned()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(TEXT_CAPTION))
+                        .text_color(rgb(colors.muted))
+                        .child(content.detail()),
+                ),
+        )
+        .when(column == Column::Current, |view| {
+            view.when_some(song, |view, song| {
+                view.child(self.like_button(song, "song-like", cx))
             })
-            .child(if let LibraryRow::Album(album) = &content {
-                artwork(
-                    colors,
-                    self.connection.read(cx).client(),
-                    album.cover_art.as_deref(),
-                    if column == Column::Parent { 28. } else { 36. },
+        })
+        .when(column != Column::Parent, |view| {
+            if let Some(song) = song {
+                view.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(TEXT_CAPTION))
+                        .text_color(rgb(colors.muted))
+                        .child(duration_label(song.duration)),
                 )
             } else {
-                icon_sized(
-                    if active {
-                        if self.transport.state().is_playing() {
-                            "play"
-                        } else {
-                            "pause"
-                        }
-                    } else {
-                        content.glyph()
-                    },
-                    if active { colors.accent } else { colors.muted },
-                    18.,
+                let play_state = state.clone();
+                view.child(
+                    row_play_button(
+                        colors,
+                        format!("column-play-{column:?}-{row}").into(),
+                        "Play · Shift+Enter",
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.play_column_row(&play_state, row, cx);
+                        window.focus(&this.library_focus);
+                    })),
                 )
-                .into_any_element()
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .truncate()
-                            .when(active, |view| view.text_color(rgb(colors.accent)))
-                            .child(content.title().to_owned()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(TEXT_CAPTION))
-                            .text_color(rgb(colors.muted))
-                            .child(content.detail()),
-                    ),
-            )
-            .when(column == Column::Current, |view| {
-                view.when_some(song, |view, song| {
-                    view.child(self.like_button(song, "song-like", cx))
-                })
-            })
-            .when(column != Column::Parent, |view| {
-                if let Some(song) = song {
-                    view.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(TEXT_CAPTION))
-                            .text_color(rgb(colors.muted))
-                            .child(duration_label(song.duration)),
-                    )
-                } else {
-                    let play_state = state.clone();
-                    view.child(
-                        row_play_button(
-                            colors,
-                            format!("column-play-{column:?}-{row}").into(),
-                            "Play · Shift+Enter",
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.play_column_row(&play_state, row, cx);
-                                window.focus(&this.library_focus);
-                            },
-                        )),
-                    )
-                }
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.activate_library_row(column, &page_id, row, cx);
-                window.focus(&this.library_focus);
-            }))
+            }
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.activate_library_row(column, &page_id, row, cx);
+            window.focus(&this.library_focus);
+        }))
     }
 
     pub(super) fn activate_library_row(

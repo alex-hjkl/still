@@ -1,7 +1,7 @@
 use super::*;
-use crate::folders::{FolderEntry, parent_path};
+use crate::folders::{FolderEntry, folder_contains_song, parent_path};
 
-use super::columns::{Column, column_header, column_layout, column_message};
+use super::columns::{Column, column_header, column_layout, column_message, style_column_row};
 
 impl PlayerView {
     pub(super) fn center_folder_parent(&self) {
@@ -136,92 +136,99 @@ impl PlayerView {
                                 }
                             };
                             let folder_entry = song.is_none();
-                            let active = song.is_some_and(|song| {
-                                this.transport
-                                    .queue()
-                                    .current()
-                                    .is_some_and(|current| current.id == song.id)
-                            });
+                            let current_song = this.transport.queue().current();
+                            let active = match entry {
+                                FolderEntry::Folder(child) => current_song
+                                    .and_then(|current| current.path.as_deref())
+                                    .is_some_and(|song_path| {
+                                        folder_contains_song(child, song_path)
+                                    }),
+                                FolderEntry::Song(index) => current_song
+                                    .is_some_and(|current| current.id == folder.songs[index].id),
+                            };
                             let color = if active { colors.accent } else { colors.text };
                             let path = path.clone();
                             let selected_entry = BrowserEntry::from(entry);
-                            track_row(colors, row, FOLDER_ROW_HEIGHT)
-                                .gap_2()
-                                .when(selected == Some(row), |view| view.bg(rgb(colors.selected)))
-                                .when(column == Column::Current && this.cursor_on(row), |view| {
-                                    view.border_1().border_color(rgb(colors.keyboard_focus))
-                                })
-                                .hover(move |style| style.bg(rgb(colors.hover)))
-                                .child(icon(
-                                    if folder_entry {
-                                        "folders"
-                                    } else if active {
-                                        if this.transport.state().is_playing() {
-                                            "play"
-                                        } else {
-                                            "pause"
-                                        }
+                            style_column_row(
+                                track_row(colors, row, FOLDER_ROW_HEIGHT).gap_2(),
+                                colors,
+                                column,
+                                selected == Some(row),
+                                column == Column::Current && this.cursor_on(row),
+                                this.row_hover_enabled(),
+                            )
+                            .child(icon(
+                                if active {
+                                    if this.transport.state().is_playing() {
+                                        "play"
                                     } else {
-                                        "songs"
-                                    },
-                                    if folder_entry { colors.accent } else { color },
-                                ))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(div().text_color(rgb(color)).truncate().child(name))
-                                        .when(!detail.is_empty(), |view| {
-                                            view.child(
-                                                div()
-                                                    .text_size(px(TEXT_CAPTION))
-                                                    .text_color(rgb(colors.muted))
-                                                    .truncate()
-                                                    .child(detail),
-                                            )
-                                        }),
-                                )
-                                .when_some(song, |view, song| {
-                                    view.child(this.like_button(song, like_slot, cx))
-                                })
-                                .when(folder_entry && column == Column::Current, |view| {
-                                    let BrowserEntry::Folder(child) = &selected_entry else {
-                                        unreachable!();
-                                    };
-                                    let child = child.clone();
-                                    let target = PlayTarget::SelectedFolder(child.clone());
-                                    let label = target.play_button_hint();
-                                    let hint = if selected == Some(row) {
-                                        shortcuts::PLAY_SELECTION.hint(&label)
-                                    } else {
-                                        label
-                                    };
-                                    view.child(
-                                        row_play_button(
-                                            colors,
-                                            format!("play-folder-{child}").into(),
-                                            hint,
+                                        "pause"
+                                    }
+                                } else if folder_entry {
+                                    "folders"
+                                } else {
+                                    "songs"
+                                },
+                                if active { colors.accent } else { colors.muted },
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_color(rgb(color)).truncate().child(name))
+                                    .when(!detail.is_empty(), |view| {
+                                        view.child(
+                                            div()
+                                                .text_size(px(TEXT_CAPTION))
+                                                .text_color(rgb(colors.muted))
+                                                .truncate()
+                                                .child(detail),
                                         )
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                window.focus(&this.library_focus);
-                                                this.library.set_cursor(row);
-                                                this.play_target(target.clone(), cx);
-                                                this.update_columns(cx);
-                                            }),
-                                        ),
+                                    }),
+                            )
+                            .when_some(song, |view, song| {
+                                view.child(this.like_button(song, like_slot, cx))
+                            })
+                            .when(folder_entry && column == Column::Current, |view| {
+                                let BrowserEntry::Folder(child) = &selected_entry else {
+                                    unreachable!();
+                                };
+                                let child = child.clone();
+                                let target = PlayTarget::SelectedFolder(child.clone());
+                                let label = target.play_button_hint();
+                                let hint = if selected == Some(row) {
+                                    shortcuts::PLAY_SELECTION.hint(&label)
+                                } else {
+                                    label
+                                };
+                                view.child(
+                                    row_play_button(
+                                        colors,
+                                        format!("play-folder-{child}").into(),
+                                        hint,
                                     )
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            window.focus(&this.library_focus);
+                                            this.library.set_cursor(row);
+                                            this.play_target(target.clone(), cx);
+                                            this.update_columns(cx);
+                                        },
+                                    )),
+                                )
+                            })
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.remember_folder(cx);
                                     if this.library.focus_folder_entry(&path, &selected_entry, cx) {
                                         this.reset_navigation_ui(cx);
                                         this.open_selected(cx);
                                     }
-                                }))
+                                },
+                            ))
                         })
                         .collect()
                 }),

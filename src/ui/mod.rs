@@ -71,6 +71,56 @@ enum CollectionFailurePolicy {
     Dismiss,
 }
 
+#[derive(Default)]
+struct InteractionMode {
+    keyboard_active: bool,
+    pointer_active: bool,
+    last_pointer: Option<gpui::Point<gpui::Pixels>>,
+}
+
+impl InteractionMode {
+    fn keyboard_active(&self) -> bool {
+        self.keyboard_active
+    }
+
+    fn row_hover_enabled(&self) -> bool {
+        self.pointer_active && !self.keyboard_active
+    }
+
+    fn use_keyboard(&mut self) -> bool {
+        let changed = !self.keyboard_active || self.pointer_active;
+        self.keyboard_active = true;
+        self.pointer_active = false;
+        changed
+    }
+
+    fn pointer_moved(&mut self, position: gpui::Point<gpui::Pixels>) -> bool {
+        if self.last_pointer == Some(position) {
+            return false;
+        }
+        self.last_pointer = Some(position);
+        let changed = !self.pointer_active || self.keyboard_active;
+        self.pointer_active = true;
+        self.keyboard_active = false;
+        changed
+    }
+
+    fn pointer_pressed(&mut self, position: gpui::Point<gpui::Pixels>) -> bool {
+        self.last_pointer = Some(position);
+        let changed = !self.pointer_active || self.keyboard_active;
+        self.pointer_active = true;
+        self.keyboard_active = false;
+        changed
+    }
+
+    fn pointer_left(&mut self) -> bool {
+        self.last_pointer = None;
+        let changed = self.pointer_active;
+        self.pointer_active = false;
+        changed
+    }
+}
+
 pub struct PlayerView {
     connection: Entity<ConnectionController>,
     library: LibraryController,
@@ -82,7 +132,7 @@ pub struct PlayerView {
     subscriptions: Vec<Subscription>,
     library_focus: FocusHandle,
     focus_library: bool,
-    keyboard_active: bool,
+    interaction: InteractionMode,
     keys: Keys,
     connection_scroll: gpui::ScrollHandle,
     column_scrolls: std::collections::HashMap<PageId, UniformListScrollHandle>,
@@ -160,7 +210,7 @@ impl PlayerView {
             subscriptions: Vec::new(),
             library_focus: cx.focus_handle(),
             focus_library: demo,
-            keyboard_active: false,
+            interaction: InteractionMode::default(),
             keys: Keys::default(),
             connection_scroll: gpui::ScrollHandle::new(),
             column_scrolls: Default::default(),
@@ -285,6 +335,9 @@ impl PlayerView {
                         .theme
                         .follow_appearance(cx.window_appearance(), cx);
                 });
+                if !window.is_window_active() {
+                    this.interaction.pointer_left();
+                }
                 this.seek_slider.update(cx, |slider, cx| slider.cancel(cx));
                 this.volume_slider
                     .update(cx, |slider, cx| slider.cancel(cx));
@@ -354,7 +407,7 @@ impl PlayerView {
                     InputEvent::Submit | InputEvent::Next(_) => {
                         this.submit_search(cx);
                         window.focus(&this.library_focus);
-                        this.keyboard_active = true;
+                        this.interaction.use_keyboard();
                         this.update_columns(cx);
                     }
                 }
@@ -715,7 +768,7 @@ impl PlayerView {
         };
         self.show_help = false;
         window.focus(&self.library_focus);
-        self.keyboard_active = true;
+        self.interaction.use_keyboard();
         self.remember_folder(cx);
         if self.library.reveal_song(&song, cx) {
             self.navigation_changed(cx);
@@ -962,7 +1015,60 @@ impl PlayerView {
     }
 
     fn cursor_on(&self, row: usize) -> bool {
-        self.keyboard_active && self.library.browser().state().cursor == row
+        self.interaction.keyboard_active() && self.library.browser().state().cursor == row
+    }
+
+    fn row_hover_enabled(&self) -> bool {
+        self.interaction.row_hover_enabled()
+    }
+
+    fn pointer_moved(&mut self, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        if self.interaction.pointer_moved(position) {
+            cx.notify();
+        }
+    }
+
+    fn pointer_pressed(&mut self, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.interaction.pointer_pressed(position);
+        self.keys.reset();
+        cx.notify();
+    }
+
+    fn pointer_exited(&mut self, cx: &mut Context<Self>) {
+        if self.interaction.pointer_left() {
+            cx.notify();
+        }
+    }
+
+    fn pointer_tracker(&self, cx: &mut Context<Self>) -> gpui::Canvas<()> {
+        let view = cx.weak_entity();
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let move_view = view.clone();
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        let position = event.position;
+                        let _ = move_view.update(cx, |this, cx| this.pointer_moved(position, cx));
+                    }
+                });
+                let down_view = view.clone();
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        let position = event.position;
+                        let _ = down_view.update(cx, |this, cx| this.pointer_pressed(position, cx));
+                    }
+                });
+                let exit_view = view;
+                window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        let _ = exit_view.update(cx, |this, cx| this.pointer_exited(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     fn section_index(&self) -> usize {
@@ -1018,7 +1124,7 @@ impl PlayerView {
         }
         if editing && command == Command::Escape {
             window.focus(&self.library_focus);
-            self.keyboard_active = true;
+            self.interaction.use_keyboard();
             self.update_columns(cx);
             cx.notify();
             return;
@@ -1036,7 +1142,7 @@ impl PlayerView {
         );
         let row_height = self.current_row_height();
         let page = page_items(viewport_height, row_height);
-        self.keyboard_active = true;
+        self.interaction.use_keyboard();
         match command {
             Down => self.library.set_cursor(moved_cursor(
                 self.library.browser().state().cursor,
@@ -1212,14 +1318,7 @@ impl Render for PlayerView {
         root = root
             .on_key_down(cx.listener(Self::key_down))
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.keyboard_active = false;
-                    this.keys.reset();
-                    cx.notify();
-                }),
-            );
+            .child(self.pointer_tracker(cx));
         let content = if matches!(self.library.browser().state().page, Page::Folder(_)) {
             if self.library.is_loading(cx) {
                 empty_state(colors, "Loading your library…")
@@ -1272,5 +1371,54 @@ impl Render for PlayerView {
             );
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::InteractionMode;
+    use gpui::{point, px};
+
+    #[test]
+    fn keyboard_and_pointer_modes_stay_mutually_exclusive_and_clear_on_exit() {
+        let mut mode = InteractionMode::default();
+        assert!(!mode.keyboard_active());
+        assert!(!mode.row_hover_enabled());
+
+        let start = point(px(120.), px(240.));
+        assert!(mode.pointer_moved(start));
+        assert!(!mode.keyboard_active());
+        assert!(mode.row_hover_enabled());
+        // Additional pointer motion inside pointer mode does not flip state.
+        assert!(!mode.pointer_moved(point(px(124.), px(240.))));
+
+        // Keyboard input clears hover and restores keyboard focus.
+        assert!(mode.use_keyboard());
+        assert!(mode.keyboard_active());
+        assert!(!mode.row_hover_enabled());
+
+        // Stationary pointer coordinates do not break keyboard mode.
+        assert!(!mode.pointer_moved(point(px(124.), px(240.))));
+        assert!(mode.keyboard_active());
+        assert!(!mode.row_hover_enabled());
+
+        // Moving the mouse to a new coordinate returns to pointer mode.
+        let moved = point(px(130.), px(240.));
+        assert!(mode.pointer_moved(moved));
+        assert!(!mode.keyboard_active());
+        assert!(mode.row_hover_enabled());
+
+        // Leaving the window clears hover and allows re-entry at the same coordinate.
+        assert!(mode.pointer_left());
+        assert!(!mode.row_hover_enabled());
+        assert!(!mode.pointer_left());
+        assert!(mode.pointer_moved(moved));
+        assert!(mode.row_hover_enabled());
+
+        // Clicking switches out of keyboard mode even without moving first.
+        assert!(mode.use_keyboard());
+        assert!(mode.pointer_pressed(moved));
+        assert!(!mode.keyboard_active());
+        assert!(mode.row_hover_enabled());
     }
 }

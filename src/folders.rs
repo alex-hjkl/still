@@ -72,6 +72,15 @@ pub fn parent_path(path: &str) -> Option<&str> {
     (!path.is_empty()).then(|| path.rsplit_once('/').map_or("", |(parent, _)| parent))
 }
 
+pub fn folder_contains_song(folder_path: &str, song_path: &str) -> bool {
+    if folder_path.is_empty() {
+        return song_path.starts_with('/');
+    }
+    song_path
+        .strip_prefix(folder_path)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
 impl FolderLibraryBuilder {
     pub fn new() -> Self {
         Self {
@@ -230,5 +239,25 @@ mod tests {
             assert!(validate_path(path).is_err());
         }
         assert!(FolderLibrary::from_songs(vec![song("a", "Artist/Album/Theme.mp3", "A")]).is_err());
+    }
+
+    #[test]
+    fn folder_contains_song_matches_descendants_without_prefix_collisions() {
+        assert!(folder_contains_song("/music/Film", "/music/Film/01.wav"));
+        assert!(folder_contains_song(
+            "/music/Film",
+            "/music/Film/CD 1/01.wav"
+        ));
+        assert!(folder_contains_song(
+            "/music/Graveworm",
+            "/music/Graveworm/1998 - Awaiting The Shining/01.mp3"
+        ));
+        assert!(folder_contains_song("", "/song.mp3"));
+        assert!(folder_contains_song("", "/music/Film/01.wav"));
+
+        assert!(!folder_contains_song("/music/Film", "/music/Film 2/01.wav"));
+        assert!(!folder_contains_song("/music/Film", "/music/Film"));
+        assert!(!folder_contains_song("", "Artist/Album/01.mp3"));
+        assert!(!folder_contains_song("/music", "Artist/Album/01.mp3"));
     }
 }

@@ -36,6 +36,28 @@ pub(super) fn column_message(colors: Palette, message: impl Into<SharedString>) 
         .child(message.into())
 }
 
+pub(super) fn style_column_row(
+    row: gpui::Stateful<gpui::Div>,
+    colors: Palette,
+    column: Column,
+    selected: bool,
+    focused: bool,
+    hover_enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let selected_bg = if column == Column::Current {
+        colors.selected
+    } else {
+        colors.panel
+    };
+    row.when(selected, |view| view.bg(rgb(selected_bg)))
+        .when(focused, |view| {
+            view.border_1().border_color(rgb(colors.keyboard_focus))
+        })
+        .when(hover_enabled && !selected, |view| {
+            view.hover(move |style| style.bg(rgb(colors.panel)))
+        })
+}
+
 pub(super) fn column_layout(
     colors: Palette,
     parent: Option<gpui::AnyElement>,
