@@ -283,7 +283,7 @@ impl PlayerView {
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_help = !this.show_help;
-                        window.focus(&this.library_focus);
+                        this.focus_library(window, cx);
                         cx.notify();
                     })),
             )

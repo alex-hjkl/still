@@ -37,6 +37,7 @@ use crate::ui_components::{
 mod columns;
 mod connection_screen;
 mod folder_columns;
+mod key_handling;
 mod keyboard_help;
 mod library_columns;
 mod library_view;
@@ -51,10 +52,6 @@ mod ui_tests;
 use theme_picker::ThemeMenu;
 #[cfg(feature = "ui-tests")]
 pub(crate) use ui_tests::start_ui_test;
-
-// Single-line labels use truncate(), which also disables wrapping. In GPUI 0.2.2,
-// text_ellipsis() alone can reuse shortened text runs during wrapped layout and
-// split a UTF-8 character on a later measurement.
 
 #[derive(Clone)]
 enum FailureTarget {
@@ -121,13 +118,94 @@ impl InteractionMode {
     }
 }
 
+pub(super) struct ConnectionFields {
+    pub(super) server: Entity<TextInput>,
+    pub(super) username: Entity<TextInput>,
+    pub(super) password: Entity<TextInput>,
+}
+
+impl ConnectionFields {
+    fn from_env(cx: &mut Context<PlayerView>) -> Self {
+        Self {
+            server: cx.new(|cx| {
+                TextInput::new(
+                    "https://music.example.com",
+                    std::env::var("NAVIDROME_URL").unwrap_or_default(),
+                    false,
+                    cx,
+                )
+            }),
+            username: cx.new(|cx| {
+                TextInput::new(
+                    "Navidrome username",
+                    std::env::var("NAVIDROME_USERNAME").unwrap_or_default(),
+                    false,
+                    cx,
+                )
+            }),
+            password: cx.new(|cx| {
+                TextInput::new(
+                    "Password",
+                    std::env::var("NAVIDROME_PASSWORD").unwrap_or_default(),
+                    true,
+                    cx,
+                )
+            }),
+        }
+    }
+
+    fn set_connection(&self, connection: &Connection, cx: &mut Context<PlayerView>) {
+        self.server.update(cx, |field, cx| {
+            field.set_value(connection.server.clone(), cx)
+        });
+        self.username.update(cx, |field, cx| {
+            field.set_value(connection.username.clone(), cx)
+        });
+        self.password.update(cx, |field, cx| {
+            field.set_value(connection.password.clone(), cx)
+        });
+    }
+
+    fn clear_password(&self, cx: &mut Context<PlayerView>) {
+        self.password.update(cx, |field, cx| field.clear(cx));
+    }
+
+    fn read(&self, cx: &gpui::App) -> Connection {
+        Connection {
+            server: self.server.read(cx).value(),
+            username: self.username.read(cx).value(),
+            password: self.password.read(cx).value(),
+        }
+    }
+
+    fn all_filled(&self, cx: &gpui::App) -> bool {
+        !self.server.read(cx).value().is_empty()
+            && !self.username.read(cx).value().is_empty()
+            && !self.password.read(cx).value().is_empty()
+    }
+
+    fn as_array(&self) -> [Entity<TextInput>; 3] {
+        [
+            self.server.clone(),
+            self.username.clone(),
+            self.password.clone(),
+        ]
+    }
+
+    pub(super) fn labeled(&self) -> [(&'static str, Entity<TextInput>); 3] {
+        [
+            ("Server URL", self.server.clone()),
+            ("Username", self.username.clone()),
+            ("Password", self.password.clone()),
+        ]
+    }
+}
+
 pub struct PlayerView {
     connection: Entity<ConnectionController>,
     library: LibraryController,
     collections: Entity<CollectionController>,
-    server: Entity<TextInput>,
-    username: Entity<TextInput>,
-    password: Entity<TextInput>,
+    connection_fields: ConnectionFields,
     search: Entity<TextInput>,
     subscriptions: Vec<Subscription>,
     library_focus: FocusHandle,
@@ -141,6 +219,7 @@ pub struct PlayerView {
     help_scroll: gpui::ScrollHandle,
     theme_menu: Option<ThemeMenu>,
     search_delay: Option<gpui::Task<()>>,
+    tick_task: Option<gpui::Task<()>>,
     seek_slider: Entity<Slider>,
     volume_slider: Entity<Slider>,
     unmuted_volume: f32,
@@ -157,30 +236,7 @@ impl PlayerView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, settings: Settings) -> Self {
         let initial_volume = settings.value().volume;
         let initial_shuffle = settings.value().shuffle;
-        let server = cx.new(|cx| {
-            TextInput::new(
-                "https://music.example.com",
-                std::env::var("NAVIDROME_URL").unwrap_or_default(),
-                false,
-                cx,
-            )
-        });
-        let username = cx.new(|cx| {
-            TextInput::new(
-                "Navidrome username",
-                std::env::var("NAVIDROME_USERNAME").unwrap_or_default(),
-                false,
-                cx,
-            )
-        });
-        let password = cx.new(|cx| {
-            TextInput::new(
-                "Password",
-                std::env::var("NAVIDROME_PASSWORD").unwrap_or_default(),
-                true,
-                cx,
-            )
-        });
+        let connection_fields = ConnectionFields::from_env(cx);
         let search =
             cx.new(|cx| TextInput::new("Search library", String::new(), false, cx).clearable());
         let seek_slider = cx.new(|_| Slider::new("seek", CommitMode::OnRelease));
@@ -203,9 +259,7 @@ impl PlayerView {
             connection,
             library,
             collections,
-            server,
-            username,
-            password,
+            connection_fields,
             search,
             subscriptions: Vec::new(),
             library_focus: cx.focus_handle(),
@@ -219,6 +273,7 @@ impl PlayerView {
             help_scroll: gpui::ScrollHandle::new(),
             theme_menu: None,
             search_delay: None,
+            tick_task: None,
             seek_slider,
             volume_slider,
             unmuted_volume: if initial_volume > 0. {
@@ -255,18 +310,10 @@ impl PlayerView {
             .push(cx.subscribe(&self.connection, |this, _, event, cx| {
                 match event {
                     ConnectionEvent::Restored(connection) => {
-                        this.server.update(cx, |field, cx| {
-                            field.set_value(connection.server.clone(), cx)
-                        });
-                        this.username.update(cx, |field, cx| {
-                            field.set_value(connection.username.clone(), cx)
-                        });
-                        this.password.update(cx, |field, cx| {
-                            field.set_value(connection.password.clone(), cx)
-                        });
+                        this.connection_fields.set_connection(connection, cx);
                     }
                     ConnectionEvent::Connected => {
-                        this.password.update(cx, |field, cx| field.clear(cx));
+                        this.connection_fields.clear_password(cx);
                         this.open_section(this.settings.value().last_section, cx);
                     }
                     ConnectionEvent::Changed => {}
@@ -344,12 +391,15 @@ impl PlayerView {
                 cx.notify();
             }));
         self.subscriptions
-            .push(cx.observe_window_bounds(window, |this, window, _| {
+            .push(cx.observe_window_bounds(window, |this, window, cx| {
                 if matches!(window.window_bounds(), WindowBounds::Windowed(_)) {
                     let size = window.viewport_size();
-                    this.settings.update(|value| {
-                        value.window_size = [f32::from(size.width), f32::from(size.height)];
-                    });
+                    this.update_settings(
+                        |value| {
+                            value.window_size = [f32::from(size.width), f32::from(size.height)];
+                        },
+                        cx,
+                    );
                 }
             }));
         self.subscriptions.push(cx.on_app_quit(|this, cx| {
@@ -368,11 +418,7 @@ impl PlayerView {
                 }
             }
         }));
-        let fields = [
-            self.server.clone(),
-            self.username.clone(),
-            self.password.clone(),
-        ];
+        let fields = self.connection_fields.as_array();
         for (index, field) in fields.iter().enumerate() {
             let fields = fields.clone();
             self.subscriptions.push(cx.subscribe_in(
@@ -387,7 +433,7 @@ impl PlayerView {
                             } else {
                                 (index + 1) % 3
                             };
-                            window.focus(&fields[next].focus_handle(cx));
+                            window.focus(&fields[next].focus_handle(cx), cx);
                         }
                         InputEvent::Change => this
                             .connection
@@ -406,7 +452,7 @@ impl PlayerView {
                     }
                     InputEvent::Submit | InputEvent::Next(_) => {
                         this.submit_search(cx);
-                        window.focus(&this.library_focus);
+                        this.focus_library(window, cx);
                         this.interaction.use_keyboard();
                         this.update_columns(cx);
                     }
@@ -422,27 +468,15 @@ impl PlayerView {
         environment_connection: bool,
         cx: &mut Context<Self>,
     ) {
-        let timer = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            loop {
-                timer.timer(Duration::from_millis(200)).await;
-                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        self.ensure_tick(cx);
         self.sync_seek_slider(cx);
         self.sync_volume_slider(cx);
         if self.connection.read(cx).session().is_demo() {
             self.open_section(self.settings.value().last_section, cx);
-        } else if !self.server.read(cx).value().is_empty()
-            && !self.username.read(cx).value().is_empty()
-            && !self.password.read(cx).value().is_empty()
-        {
+        } else if self.connection_fields.all_filled(cx) {
             self.connect(cx);
         } else {
-            window.focus(&self.server.focus_handle(cx));
+            window.focus(&self.connection_fields.server.focus_handle(cx), cx);
             if !environment_connection {
                 self.restore_connection(cx);
             }
@@ -455,11 +489,7 @@ impl PlayerView {
     }
 
     fn connect(&mut self, cx: &mut Context<Self>) {
-        let credentials = Arc::new(Connection {
-            server: self.server.read(cx).value(),
-            username: self.username.read(cx).value(),
-            password: self.password.read(cx).value(),
-        });
+        let credentials = Arc::new(self.connection_fields.read(cx));
         self.connection.update(cx, |connection, cx| {
             connection.connect(credentials, true, cx)
         });
@@ -479,8 +509,8 @@ impl PlayerView {
         self.connection
             .update(cx, |connection, cx| connection.disconnect(cx));
         self.likes.update(cx, |likes, _| likes.reset());
-        self.password.update(cx, |field, cx| field.clear(cx));
-        window.focus(&self.password.focus_handle(cx));
+        self.connection_fields.clear_password(cx);
+        window.focus(&self.connection_fields.password.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -602,8 +632,8 @@ impl PlayerView {
 
     fn navigation_changed(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.library.browser().state().page, Page::Search(_)) {
-            self.settings
-                .update(|value| value.last_section = self.library.browser().section());
+            let section = self.library.browser().section();
+            self.update_settings(|value| value.last_section = section, cx);
         }
         self.reset_navigation_ui(cx);
         let context = self.library_context(cx);
@@ -746,6 +776,7 @@ impl PlayerView {
         self.seek_slider.update(cx, |slider, cx| slider.cancel(cx));
         self.sync_seek_slider(cx);
         self.transport.dismiss_failure();
+        self.ensure_tick(cx);
         cx.notify();
     }
 
@@ -767,7 +798,7 @@ impl PlayerView {
             return;
         };
         self.show_help = false;
-        window.focus(&self.library_focus);
+        self.focus_library(window, cx);
         self.interaction.use_keyboard();
         self.remember_folder(cx);
         if self.library.reveal_song(&song, cx) {
@@ -892,7 +923,7 @@ impl PlayerView {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                window.focus(&this.library_focus);
+                this.focus_library(window, cx);
                 this.toggle_like(song.clone(), cx);
             }))
             .into_any_element()
@@ -912,6 +943,45 @@ impl PlayerView {
             self.playback_changed(CollectionFailurePolicy::Dismiss, cx);
         }
     }
+    fn needs_tick(&self) -> bool {
+        self.transport.needs_poll() || self.settings.needs_poll()
+    }
+
+    pub(super) fn ensure_tick(&mut self, cx: &mut Context<Self>) {
+        if self.tick_task.is_some() || !self.needs_tick() {
+            return;
+        }
+        let timer = cx.background_executor().clone();
+        self.tick_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                timer.timer(Duration::from_millis(200)).await;
+                let keep_running = this
+                    .update(cx, |this, cx| {
+                        this.tick(cx);
+                        if this.needs_tick() {
+                            true
+                        } else {
+                            this.tick_task = None;
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub(super) fn update_settings(
+        &mut self,
+        change: impl FnOnce(&mut crate::settings::Preferences),
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.update(change);
+        self.ensure_tick(cx);
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.settings.poll() {
             cx.notify();
@@ -935,7 +1005,7 @@ impl PlayerView {
     }
     fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         let shuffled = self.transport.toggle_shuffle();
-        self.settings.update(|value| value.shuffle = shuffled);
+        self.update_settings(|value| value.shuffle = shuffled, cx);
         cx.notify();
     }
 
@@ -944,8 +1014,7 @@ impl PlayerView {
     }
 
     fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
-        self.settings
-            .update(|value| value.volume = volume.clamp(0., 1.));
+        self.update_settings(|value| value.volume = volume.clamp(0., 1.), cx);
         self.transport.volume(self.settings.value().volume);
         if self.settings.value().volume > 0. {
             self.unmuted_volume = self.settings.value().volume;
@@ -979,39 +1048,12 @@ impl PlayerView {
         self.library.browser().entry_song(entry)
     }
 
-    fn current_row_height(&self) -> f32 {
-        match self.library.browser().state().page {
-            Page::Artists => ARTIST_ROW_HEIGHT,
-            Page::Albums | Page::Artist(_) => ALBUM_ROW_HEIGHT,
-            Page::Folder(_) => FOLDER_ROW_HEIGHT,
-            _ => SONG_ROW_HEIGHT,
-        }
-    }
-
-    fn current_list_row(&self) -> usize {
-        let state = self.library.browser().state();
-        library_columns::LibraryRows::new(state).entry_position(state.cursor)
-    }
-
     fn column_scroll(&self, id: &PageId) -> UniformListScrollHandle {
         self.column_scrolls.get(id).cloned().unwrap_or_default()
     }
 
     fn current_scroll(&self) -> UniformListScrollHandle {
         self.column_scroll(&self.library.browser().state().page.id())
-    }
-
-    fn reveal_cursor(&self) {
-        let scroll = self.current_scroll();
-        let row = self.current_list_row();
-        let row_top = px(self.current_row_height()) * row;
-        let viewport_top = -scroll.0.borrow().base_handle.offset().y;
-        let strategy = if row_top < viewport_top {
-            ScrollStrategy::Top
-        } else {
-            ScrollStrategy::Bottom
-        };
-        scroll.scroll_to_item(row, strategy);
     }
 
     fn cursor_on(&self, row: usize) -> bool {
@@ -1070,199 +1112,11 @@ impl PlayerView {
         .absolute()
         .size_0()
     }
-
-    fn section_index(&self) -> usize {
-        self.library.browser().section().index()
-    }
-
-    fn switch_section(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.library.clear_history();
-        self.open_section(Section::from_index(index), cx);
-    }
-
-    fn open_selected(&mut self, cx: &mut Context<Self>) {
-        if self.library.is_loading(cx) {
-            return;
-        }
-        let browser = self.library.browser();
-        let Some(entry) = browser.entry_at(browser.state().cursor) else {
-            return;
-        };
-        match entry {
-            BrowserEntry::Artist(i) => {
-                self.navigate(Page::Artist(browser.state().artists()[i].clone()), true, cx)
-            }
-            BrowserEntry::Album(i) => {
-                self.navigate(Page::Album((&browser.state().albums()[i]).into()), true, cx)
-            }
-            BrowserEntry::Folder(path) => self.navigate(Page::Folder(path), true, cx),
-            BrowserEntry::Song(_) => self.play_row(browser.state().cursor, cx),
-        }
-    }
-
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.theme_menu.is_some() {
-            return;
-        }
-        let editing = self.search.focus_handle(cx).is_focused(window);
-        let Some(command) = self.keys.command_in_context(&event.keystroke, editing) else {
-            return;
-        };
-        cx.stop_propagation();
-        window.prevent_default();
-        if self.show_help && !command.available_with_help() {
-            self.keys.reset();
-            return;
-        }
-        if self.show_help && matches!(command, Command::Down | Command::Up) {
-            self.scroll_help(if command == Command::Down { -40. } else { 40. }, cx);
-            return;
-        }
-        if command == Command::ToggleSidebar {
-            self.toggle_sidebar(cx);
-            return;
-        }
-        if editing && command == Command::Escape {
-            window.focus(&self.library_focus);
-            self.interaction.use_keyboard();
-            self.update_columns(cx);
-            cx.notify();
-            return;
-        }
-        use Command::*;
-        let count = self.library.browser().entry_count();
-        let viewport_height = f32::from(
-            self.current_scroll()
-                .0
-                .borrow()
-                .base_handle
-                .bounds()
-                .size
-                .height,
-        );
-        let row_height = self.current_row_height();
-        let page = page_items(viewport_height, row_height);
-        self.interaction.use_keyboard();
-        match command {
-            Down => self.library.set_cursor(moved_cursor(
-                self.library.browser().state().cursor,
-                1,
-                count,
-            )),
-            Up => self.library.set_cursor(moved_cursor(
-                self.library.browser().state().cursor,
-                -1,
-                count,
-            )),
-            Back => self.back(cx),
-            Open => self.open_selected(cx),
-            PlaySelection => self.play_selection(cx),
-            First => self.library.set_cursor(0),
-            Last => self.library.set_cursor(count.saturating_sub(1)),
-            HalfDown | HalfUp | PageDown | PageUp => {
-                let step = if matches!(command, HalfDown | HalfUp) {
-                    (page / 2).max(1)
-                } else {
-                    page
-                };
-                let delta = if matches!(command, HalfUp | PageUp) {
-                    -(step as isize)
-                } else {
-                    step as isize
-                };
-                self.library.set_cursor(moved_cursor(
-                    self.library.browser().state().cursor,
-                    delta,
-                    count,
-                ));
-            }
-            FocusSearch => {
-                self.show_help = false;
-                window.focus(&self.search.focus_handle(cx));
-            }
-            Escape => {
-                if self.show_help {
-                    self.show_help = false;
-                } else if matches!(self.library.browser().state().page, Page::Search(_)) {
-                    self.back(cx);
-                } else {
-                    self.transport.dismiss_failure();
-                    self.library.dismiss_failure();
-                    self.collections
-                        .update(cx, |collections, _| collections.dismiss_failure());
-                    self.likes.update(cx, |likes, _| likes.dismiss_failures());
-                    self.connection
-                        .update(cx, |connection, _| connection.dismiss_failure());
-                }
-                window.focus(&self.library_focus);
-            }
-            Toggle => {
-                if self.transport.queue().current().is_some() {
-                    self.toggle(cx);
-                } else if !self.show_help {
-                    self.open_selected(cx);
-                }
-            }
-            Shuffle => self.toggle_shuffle(cx),
-            Next => self.next(cx),
-            Previous => self.previous(cx),
-            Like | LikeCurrent => {
-                let song = self.transport.queue().current().cloned().or_else(|| {
-                    if command == Like && !self.show_help && !self.library.is_loading(cx) {
-                        let browser = self.library.browser();
-                        browser
-                            .entry_at(browser.state().cursor)
-                            .and_then(|entry| self.entry_song(&entry))
-                            .cloned()
-                    } else {
-                        None
-                    }
-                });
-                if let Some(song) = song {
-                    self.toggle_like(song, cx);
-                }
-            }
-            Seek(delta) => self.transport.seek_relative(delta),
-            Volume(delta) => self.adjust_volume(delta, cx),
-            Section(index) => self.switch_section(index, cx),
-            Cycle(delta) => self.switch_section(
-                (self.section_index() as i32 + delta)
-                    .rem_euclid(crate::navigation::Section::ALL.len() as i32)
-                    as usize,
-                cx,
-            ),
-            Help => self.show_help = !self.show_help,
-            Refresh => {
-                if !self.library.is_loading(cx) {
-                    if matches!(self.library.browser().state().page, Page::Folder(_)) {
-                        self.refresh_folders(cx);
-                    } else {
-                        self.library.refresh(cx);
-                        self.navigation_changed(cx);
-                    }
-                }
-            }
-            More => self.load_more(cx),
-            Prefix | ToggleSidebar => {}
-        }
-        if matches!(
-            command,
-            Down | Up | First | Last | HalfDown | HalfUp | PageDown | PageUp
-        ) {
-            self.update_columns(cx);
-        }
-        cx.notify();
-    }
-
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.settings
-            .update(|value| value.sidebar_compact = !value.sidebar_compact);
-        cx.notify();
-    }
 }
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_tick(cx);
         let colors = crate::theme::colors(cx);
         #[cfg(feature = "ui-tests")]
         {
@@ -1312,8 +1166,7 @@ impl Render for PlayerView {
                 });
         }
         if self.focus_library {
-            window.focus(&self.library_focus);
-            self.focus_library = false;
+            self.focus_library(window, cx);
         }
         root = root
             .on_key_down(cx.listener(Self::key_down))

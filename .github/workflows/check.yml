@@ -27,7 +27,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Install cargo-audit
-        run: cargo install cargo-audit --version 0.22.2 --locked
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Audit all locked dependencies against RustSec
         run: cargo audit --deny unsound
 

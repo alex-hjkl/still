@@ -143,9 +143,8 @@ queues retain their records when another page is loaded or pagination appends da
 entity or its controllers. The audio worker publishes snapshots through a Tokio
 watch channel; the UI does not lock a shared audio-state mutex. A closed publisher
 becomes a recoverable playback failure. Retrying recreates the worker while
-preserving the queue, shuffle and volume. Text labels use
-`truncate()` for single-line content: wrapped ellipsis in GPUI 0.2.2 previously
-caused a Unicode layout crash.
+preserving the queue, shuffle and volume. Single-line text labels use
+`truncate()` so ellipsis never wraps onto multiple lines.
 
 Audio preparation has one deadline for opening and decoding. A per-track token
 cancels the underlying downloader even when its decoder is already running on
@@ -216,24 +215,11 @@ in the source library. `scripts/check-paths.py` provides read-only path diagnost
 Refreshing Folders discards the tree and its saved directory selections and reloads
 the root; library-list refresh instead retains the current list's loaded extent.
 
-GPUI is pinned to published version 0.2.2. Its transitive `block` and
-`proc-macro-error2` dependencies produce future-compatibility warnings. The `libc`
-pin works around GPUI's old `xattr` dependency. Revisit these constraints after an
-upstream GPUI update. Rust is pinned by `rust-toolchain.toml`; `Cargo.lock` records
-dependency versions. Linux smoke checks cover desktop navigation, playback and
-preferences; Windows is not validated by the native UI suite.
-
-The `libc` pin also prevents `stream-download` 0.24.5: its new `parking_lot` 0.13
-dependency requires `libc` 0.2.191 or newer. Keep 0.24.4 until the GPUI / `xattr`
-constraint can be removed.
+GPUI and `gpui_platform` are pinned to published version 0.3.0. Rust is pinned by
+`rust-toolchain.toml`; `Cargo.lock` records dependency versions. Linux smoke
+checks cover desktop navigation, playback and preferences; Windows is not
+validated by the native UI suite.
 
 The RustSec CI audit fails on vulnerabilities and unsoundness advisories, and
-reports maintenance advisories without suppressing them. GPUI still brings
-several unmaintained dependencies; reassess these when upgrading the framework.
-RustSec is not an exhaustive list of security issues. A separate OSV review on
-2026-11-01 found
-[`GHSA-38c5-483c-4qqp`](https://github.com/becheran/grid/security/advisories/GHSA-38c5-483c-4qqp)
-in `grid` 0.18 through GPUI's pinned `taffy` 0.9.0. The issue requires calling
-`Grid::expand_rows`; Taffy's source does not call it, and Still uses flex layouts.
-Leave the dependency unchanged for now and reassess this finding when upgrading
-GPUI / Taffy or introducing direct `grid` use. No audit exception is configured.
+reports maintenance advisories without suppressing them. No audit exception is
+configured.

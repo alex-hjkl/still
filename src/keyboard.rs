@@ -140,7 +140,7 @@ pub fn moved_cursor(current: usize, delta: isize, count: usize) -> usize {
 mod tests {
     use super::*;
     fn key(value: &str) -> Keystroke {
-        Keystroke::parse(value).unwrap()
+        Keystroke::parse_with_os(value, gpui::OperatingSystem::Linux).unwrap()
     }
 
     #[test]

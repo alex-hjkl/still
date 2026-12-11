@@ -188,6 +188,7 @@ pub struct Settings {
     worker: Option<thread::JoinHandle<()>>,
     events: mpsc::Receiver<Option<String>>,
     warning: Option<String>,
+    pending_save: bool,
 }
 
 fn write_pending(store: &SettingsStore, pending: &mut Option<Preferences>) -> Result<()> {
@@ -297,6 +298,7 @@ impl Settings {
             worker,
             events,
             warning,
+            pending_save: false,
         }
     }
 
@@ -304,9 +306,14 @@ impl Settings {
         self.warning.as_deref()
     }
 
+    pub fn needs_poll(&self) -> bool {
+        self.worker.is_some() && (self.pending_save || self.warning.is_some())
+    }
+
     pub fn poll(&mut self) -> bool {
         let before = self.warning.clone();
         while let Ok(warning) = self.events.try_recv() {
+            self.pending_save = warning.is_some();
             self.warning = warning;
         }
         if self
@@ -314,6 +321,7 @@ impl Settings {
             .as_ref()
             .is_some_and(|worker| worker.is_finished())
         {
+            self.pending_save = false;
             self.warning =
                 Some("Preferences cannot be saved: the background worker stopped.".into());
         }
@@ -329,6 +337,7 @@ impl Settings {
         change(&mut self.value);
         self.value.normalize();
         if self.value != previous {
+            self.pending_save = true;
             let _ = self.sender.send(Write::Save(self.value.clone()));
         }
     }
@@ -490,6 +499,24 @@ mod tests {
         assert_eq!(restored.volume, 1.);
         assert!(restored.sidebar_compact);
         assert_eq!(restored.window_size, [780., 640.]);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn needs_poll_only_while_a_save_is_pending() {
+        let directory =
+            std::env::temp_dir().join(format!("still-settings-poll-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        let store = SettingsStore {
+            path: directory.join("preferences.json"),
+        };
+        let mut settings = Settings::from_store(store);
+        assert!(!settings.needs_poll());
+        settings.update(|value| value.shuffle = true);
+        assert!(settings.needs_poll());
+        settings.flush().blocking_recv().unwrap().unwrap();
+        settings.poll();
+        assert!(!settings.needs_poll());
         fs::remove_dir_all(directory).unwrap();
     }
 }

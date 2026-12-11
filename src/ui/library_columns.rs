@@ -302,7 +302,7 @@ impl PlayerView {
                         .collect()
                 }),
             )
-            .track_scroll(scroll)
+            .track_scroll(&scroll)
             .w_full()
             .flex_1()
             .min_h_0(),
@@ -411,14 +411,14 @@ impl PlayerView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.play_column_row(&play_state, row, cx);
-                        window.focus(&this.library_focus);
+                        this.focus_library(window, cx);
                     })),
                 )
             }
         })
         .on_click(cx.listener(move |this, _, window, cx| {
             this.activate_library_row(column, &page_id, row, cx);
-            window.focus(&this.library_focus);
+            this.focus_library(window, cx);
         }))
     }
 

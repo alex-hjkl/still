@@ -212,7 +212,7 @@ impl PlayerView {
                                     .on_click(cx.listener(
                                         move |this, _, window, cx| {
                                             cx.stop_propagation();
-                                            window.focus(&this.library_focus);
+                                            this.focus_library(window, cx);
                                             this.library.set_cursor(row);
                                             this.play_target(target.clone(), cx);
                                             this.update_columns(cx);
@@ -233,7 +233,7 @@ impl PlayerView {
                         .collect()
                 }),
             )
-            .track_scroll(scroll)
+            .track_scroll(&scroll)
             .flex_1()
             .min_h_0()
             .w_full(),

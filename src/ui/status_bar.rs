@@ -97,7 +97,7 @@ impl PlayerView {
                     .child(format!("{} Shortcuts", shortcuts::HELP.footer))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_help = true;
-                        window.focus(&this.library_focus);
+                        this.focus_library(window, cx);
                         cx.notify();
                     })),
             )

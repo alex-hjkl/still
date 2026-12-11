@@ -43,6 +43,9 @@ impl PlaybackController {
     pub fn state(&self) -> &Playback {
         &self.state
     }
+    pub fn needs_poll(&self) -> bool {
+        self.queue.current().is_some() || !matches!(self.state.status, PlaybackStatus::Idle)
+    }
     pub fn failure(&self) -> Option<&Failure<u64>> {
         self.failure.as_ref()
     }

@@ -12,7 +12,7 @@ impl PlayerView {
             if searching {
                 self.back(cx);
                 self.focus_library = false;
-                window.focus(&self.search.focus_handle(cx));
+                window.focus(&self.search.focus_handle(cx), cx);
             }
             return;
         }
@@ -28,7 +28,7 @@ impl PlayerView {
             self.library.navigate(Page::Search(text), true, cx);
             self.reset_navigation_ui(cx);
             self.focus_library = false;
-            window.focus(&self.search.focus_handle(cx));
+            window.focus(&self.search.focus_handle(cx), cx);
         }
         if self.connection.read(cx).session().is_demo() {
             self.submit_search(cx);

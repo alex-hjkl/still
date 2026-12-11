@@ -35,8 +35,8 @@ mod ui;
 mod ui_components;
 
 use gpui::{
-    App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem, WindowBounds, WindowOptions,
-    actions, px, size,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, WindowBounds, WindowOptions, actions, px,
+    size,
 };
 
 actions!(still, [Quit]);
@@ -46,7 +46,7 @@ fn main() {
     let store = settings::SettingsStore::default();
     let settings = settings::Settings::from_store(store);
     let [width, height] = settings.value().window_size;
-    Application::new()
+    gpui_platform::application()
         .with_assets(icons::Icons)
         .run(move |cx: &mut App| {
             cx.text_system()
@@ -69,11 +69,14 @@ fn main() {
                 cx.quit();
             });
             cx.bind_keys([KeyBinding::new(shortcuts::QUIT_BINDING, Quit, None)]);
+            #[cfg(not(target_os = "macos"))]
+            cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
             cx.set_menus(vec![Menu {
                 name: "Still".into(),
                 items: vec![MenuItem::action("Quit Still", Quit)],
+                disabled: false,
             }]);
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     diagnostics::event("Last window closed");
                     cx.quit();
@@ -81,7 +84,7 @@ fn main() {
             })
             .detach();
             let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-            cx.open_window(
+            let open_window = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(780.), px(640.))),
@@ -95,8 +98,11 @@ fn main() {
                     ui::start_ui_test(view.clone(), window, cx);
                     view
                 },
-            )
-            .expect("Could not open the GPUI window");
+            );
+            cx.spawn(async move |_| {
+                open_window.await.expect("Could not open the GPUI window");
+            })
+            .detach();
             cx.activate(true);
         });
 }

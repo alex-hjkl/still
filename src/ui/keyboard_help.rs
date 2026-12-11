@@ -3,7 +3,7 @@ use super::*;
 impl PlayerView {
     pub(super) fn scroll_help(&self, delta: f32, cx: &mut Context<Self>) {
         let mut offset = self.help_scroll.offset();
-        offset.y = (offset.y + px(delta)).clamp(-self.help_scroll.max_offset().height, px(0.));
+        offset.y = (offset.y + px(delta)).clamp(-self.help_scroll.max_offset().y, px(0.));
         self.help_scroll.set_offset(offset);
         cx.notify();
     }
@@ -22,12 +22,12 @@ impl PlayerView {
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     this.show_help = false;
-                    window.focus(&this.library_focus);
+                    this.focus_library(window, cx);
                     cx.stop_propagation();
                     cx.notify();
                 }),
             )
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .id("help-panel")
@@ -47,7 +47,7 @@ impl PlayerView {
                     .flex_col()
                     .gap_4()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()
                             .flex()
@@ -74,7 +74,7 @@ impl PlayerView {
                                 button(colors, "close-help", shortcuts::ESCAPE.hint("Close"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.show_help = false;
-                                        window.focus(&this.library_focus);
+                                        this.focus_library(window, cx);
                                         cx.notify();
                                     })),
                             ),

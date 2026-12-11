@@ -16,12 +16,12 @@ impl PlayerView {
                 .unwrap_or(0),
             previous_focus: window.focused(cx),
         });
-        window.focus(&self.library_focus);
+        self.focus_library(window, cx);
         cx.notify();
     }
 
     pub(super) fn set_theme(&mut self, preference: ThemePreference, cx: &mut Context<Self>) {
-        self.settings.update(|value| value.theme = preference);
+        self.update_settings(|value| value.theme = preference, cx);
         preference.apply(cx);
         cx.notify();
     }
@@ -38,7 +38,7 @@ impl PlayerView {
     pub(super) fn close_theme_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = self.theme_menu.take() {
             if let Some(focus) = menu.previous_focus {
-                window.focus(&focus);
+                window.focus(&focus, cx);
             }
             cx.notify();
         }

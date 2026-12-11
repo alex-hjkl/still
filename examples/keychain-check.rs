@@ -5,10 +5,9 @@ mod credentials;
 
 use anyhow::{Result, ensure};
 use credentials::{Connection, CredentialStore};
-use gpui::Application;
 
 fn main() {
-    Application::new().run(move |cx| {
+    gpui_platform::application().run(move |cx| {
         cx.spawn(async move |cx| {
             let key = Box::leak(
                 format!("com.still.player.keychain-check-{}", std::process::id()).into_boxed_str(),
@@ -20,8 +19,8 @@ fn main() {
                     username: "fixture".into(),
                     password: "fixture-secret".into(),
                 };
-                cx.update(|cx| store.write(&connection, cx))?.await?;
-                let restored = cx.update(|cx| store.read(cx))?.await?.unwrap();
+                cx.update(|cx| store.write(&connection, cx)).await?;
+                let restored = cx.update(|cx| store.read(cx)).await?.unwrap();
                 ensure!(
                     restored.server == connection.server
                         && restored.username == connection.username
@@ -33,8 +32,8 @@ fn main() {
                     password: "changed".into(),
                     ..connection
                 };
-                cx.update(|cx| store.write(&changed, cx))?.await?;
-                let restored = cx.update(|cx| store.read(cx))?.await?.unwrap();
+                cx.update(|cx| store.write(&changed, cx)).await?;
+                let restored = cx.update(|cx| store.read(cx)).await?.unwrap();
                 ensure!(
                     restored.username == changed.username && restored.password == changed.password,
                     "Keychain update failed"
@@ -43,8 +42,8 @@ fn main() {
             }
             .await;
             // Always remove this isolated fixture, including after a failed assertion.
-            let cleanup = cx.update(|cx| store.delete(cx)).unwrap().await;
-            let deleted = cx.update(|cx| store.read(cx)).unwrap().await;
+            let cleanup = cx.update(|cx| store.delete(cx)).await;
+            let deleted = cx.update(|cx| store.read(cx)).await;
             let outcome = check.and(cleanup).and_then(|()| {
                 ensure!(deleted?.is_none(), "Keychain deletion failed");
                 Ok(())
@@ -54,7 +53,7 @@ fn main() {
                 std::process::exit(1);
             }
             println!("Keychain: write, restore, update and delete passed");
-            cx.update(|cx| cx.quit()).unwrap();
+            cx.update(|cx| cx.quit());
         })
         .detach();
     });

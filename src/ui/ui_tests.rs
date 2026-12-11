@@ -330,8 +330,8 @@ impl Snapshot {
                 == ThemePreference::System.resolve(cx.window_appearance()),
             theme_menu: view.theme_menu.is_some(),
             server_unchanged: std::env::var("NAVIDROME_URL")
-                .is_ok_and(|url| view.server.read(cx).value() == url),
-            connection_scroll_max: f32::from(view.connection_scroll.max_offset().height),
+                .is_ok_and(|url| view.connection_fields.server.read(cx).value() == url),
+            connection_scroll_max: f32::from(view.connection_scroll.max_offset().y),
             connection_scroll_y: f32::from(view.connection_scroll.offset().y),
             playback: match view.transport.state().status {
                 PlaybackStatus::Idle => "idle",
@@ -351,7 +351,7 @@ impl Snapshot {
             library_loading: view.library.is_loading(cx),
             show_help: view.show_help,
             help_scroll_y: f32::from(view.help_scroll.offset().y),
-            help_scroll_max: f32::from(view.help_scroll.max_offset().height),
+            help_scroll_max: f32::from(view.help_scroll.max_offset().y),
             volume: view.settings.value().volume,
             shuffle: view.transport.queue().is_shuffled(),
             page: page.into(),
@@ -394,9 +394,9 @@ impl Snapshot {
                 .map(|song| song.id.clone())
                 .unwrap_or_default(),
             focus: [
-                (&view.server, "server"),
-                (&view.username, "username"),
-                (&view.password, "password"),
+                (&view.connection_fields.server, "server"),
+                (&view.connection_fields.username, "username"),
+                (&view.connection_fields.password, "password"),
                 (&view.search, "search"),
             ]
             .into_iter()
@@ -651,19 +651,21 @@ impl Run {
                 });
             }
             Step::Key { key } => {
-                window.dispatch_keystroke(gpui::Keystroke::parse(key)?, cx);
+                let keystroke = gpui::Keystroke::parse_with_os(key, cx.platform_info().os)?;
+                window.dispatch_keystroke(keystroke, cx);
             }
             Step::KeyBurst { keys } => {
+                let os = cx.platform_info().os;
                 for key in keys {
-                    window.dispatch_keystroke(gpui::Keystroke::parse(key)?, cx);
+                    window.dispatch_keystroke(gpui::Keystroke::parse_with_os(key, os)?, cx);
                 }
             }
             Step::Text { text, field } => {
                 let view = self.view.read(cx);
                 let inputs = [
-                    (&view.server, "server"),
-                    (&view.username, "username"),
-                    (&view.password, "password"),
+                    (&view.connection_fields.server, "server"),
+                    (&view.connection_fields.username, "username"),
+                    (&view.connection_fields.password, "password"),
                     (&view.search, "search"),
                 ];
                 let focused = inputs
@@ -757,7 +759,7 @@ impl Run {
                     };
                     if let Some(page) = state.map(|state| state.page.id()) {
                         view.activate_library_row(column, &page, *row, cx);
-                        window.focus(&view.library_focus);
+                        view.focus_library(window, cx);
                     }
                 });
             }
@@ -782,9 +784,9 @@ impl Run {
                     let view = self.view.read(cx);
                     values.iter().all(|(name, value)| {
                         let input = match name.as_str() {
-                            "server" => &view.server,
-                            "username" => &view.username,
-                            "password" => &view.password,
+                            "server" => &view.connection_fields.server,
+                            "username" => &view.connection_fields.username,
+                            "password" => &view.connection_fields.password,
                             "search" => &view.search,
                             _ => return false,
                         };
@@ -831,7 +833,7 @@ fn schedule(run: Rc<RefCell<Run>>, window: &mut Window, cx: &mut gpui::App) {
                     .update(|window, cx| {
                         let focus_before = window.focused(cx);
                         window.refresh();
-                        window.draw(cx).clear();
+                        window.draw(cx).clear(cx);
                         let focus_after = window.focused(cx);
                         let mut run = run.borrow_mut();
                         if focus_before == focus_after && run.painted_focus == focus_after {

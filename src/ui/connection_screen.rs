@@ -60,26 +60,23 @@ impl PlayerView {
             )
             .child(
                 div().flex_shrink_0().flex().flex_col().gap_3().children(
-                    [
-                        ("Server URL", self.server.clone()),
-                        ("Username", self.username.clone()),
-                        ("Password", self.password.clone()),
-                    ]
-                    .into_iter()
-                    .map(|(label, input)| {
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(TEXT_SECONDARY))
-                                    .text_color(rgb(colors.muted))
-                                    .child(label),
-                            )
-                            .child(input)
-                    }),
+                    self.connection_fields
+                        .labeled()
+                        .into_iter()
+                        .map(|(label, input)| {
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(TEXT_SECONDARY))
+                                        .text_color(rgb(colors.muted))
+                                        .child(label),
+                                )
+                                .child(input)
+                        }),
                 ),
             )
             .child(
